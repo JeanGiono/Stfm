@@ -1836,5 +1836,117 @@ function executeSafetySearch(keyword) {
   `).join('');
 }
 </script>
+<script>
+// ===== Stfm 升級模組：錯題本＋間隔複習＋分類弱點統計＋進度總覽 =====
+(function(){
+const LS='stfm_learning_v1', INTERVALS=[1,3,7,14];
+let store; try{store=JSON.parse(localStorage.getItem(LS))||{}}catch(e){store={}}
+store.records=store.records||{}; store.days=store.days||{};
+let sessionRecorded=new Set();
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const addDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const save=()=>localStorage.setItem(LS,JSON.stringify(store));
+const key=(bank,id)=>bank+':'+id;
+const RULES={
+ maintenance:[['技令/文件',/技令|文件|通報|手冊|CAF|AD\b/],['安全/職安',/安全|職安|危險|防護|滅火|化學|毒性|墜落|噪音|輻射/],['液壓/油料',/液壓|滑油|燃油|油樣|油料/],['發動機',/發動機|引擎|渦輪|壓縮機/],['結構/防腐',/結構|腐蝕|防腐|裂紋|蒙皮|鉚/],['器材/補給',/器材|補給|申補|備料|庫存|料件/],['檢查/督導',/檢查|督導|查核|檢驗|校準/],['訓練/人員',/訓練|人員|幹部|主官|資格|證照/]],
+ english:[['文法',/grammar|tense|verb|noun|adjective|preposition|pronoun/i],['閱讀理解',/passage|according to|main idea|author/i],['單字/片語',/./]]
+};
+function categoryOf(bank,item){
+ if(item.category) return item.category;
+ const rules=RULES[bank]||[]; const text=(item.q||'')+' '+Object.values(item.options||{}).join(' ');
+ for(const [name,re] of rules) if(re.test(text)) return name;
+ return '其他';
+}
+function record(bank,item,choice){
+ const k=key(bank,item.id); if(sessionRecorded.has(k))return; sessionRecorded.add(k);
+ const ok=choice===(item.a||item.ans);
+ const r=store.records[k]||{attempts:0,correct:0,wrong:0,stage:-1,due:null,cat:categoryOf(bank,item)};
+ r.attempts++; r.cat=categoryOf(bank,item); r.last=today();
+ if(ok){r.correct++; if(r.stage>=0){r.stage++; r.due=r.stage>=INTERVALS.length?null:addDays(INTERVALS[r.stage]); if(r.stage>=INTERVALS.length)r.stage=-1;}}
+ else{r.wrong++; r.stage=0; r.due=addDays(INTERVALS[0]);}
+ store.records[k]=r; store.days[today()]=(store.days[today()]||0)+1; save(); renderPanel();
+}
+function streak(){let n=0,d=new Date(); if(!store.days[today()])d.setDate(d.getDate()-1);
+ while(true){const s=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); if(!store.days[s])break; n++; d.setDate(d.getDate()-1);} return n;}
+function bankRecords(){return Object.entries(store.records).filter(([k])=>k.startsWith(currentBank+':'));}
+function dueItems(){const t=today(); return mcqData.filter(it=>{const r=store.records[key(currentBank,it.id)]; return r&&r.due&&r.due<=t;});}
+function wrongItems(){return mcqData.filter(it=>{const r=store.records[key(currentBank,it.id)]; return r&&r.wrong>0&&r.stage>=0;});}
+function startList(list,label){
+ if(!list.length){alert(label+'：目前沒有題目');return;}
+ document.getElementById('mcqModeSelect').value='practice'; mcqIsExam=false;
+ document.getElementById('mcqSubmitExamBtn').classList.add('hidden');
+ mcqActiveList=[...list]; mcqUserAnswers={}; mcqPage=1; mcqFilterWrongOnly=false; sessionRecorded=new Set();
+ renderMcqList(); window.scrollTo({top:120,behavior:'smooth'});
+}
+function weakStats(){
+ const agg={};
+ bankRecords().forEach(([,r])=>{const c=r.cat||'其他'; agg[c]=agg[c]||{a:0,c:0}; agg[c].a+=r.attempts; agg[c].c+=r.correct;});
+ return Object.entries(agg).map(([cat,v])=>({cat,att:v.a,acc:v.a?Math.round(v.c/v.a*100):0})).sort((x,y)=>x.acc-y.acc);
+}
+function renderPanel(){
+ const el=document.getElementById('stfmUpgradePanel'); if(!el)return;
+ const recs=bankRecords(); const att=recs.reduce((s,[,r])=>s+r.attempts,0), cor=recs.reduce((s,[,r])=>s+r.correct,0);
+ const due=dueItems().length, queue=wrongItems().length;
+ document.getElementById('stfmDue').innerText=due;
+ document.getElementById('stfmAtt').innerText=att;
+ document.getElementById('stfmAcc').innerText=att?Math.round(cor/att*100)+'%':'—';
+ document.getElementById('stfmStreak').innerText=streak()+' 天';
+ document.getElementById('stfmQueue').innerText=queue;
+ const sel=document.getElementById('stfmCatSelect'); const cur=sel.value;
+ const cats=[...new Set(mcqData.map(it=>categoryOf(currentBank,it)))];
+ sel.innerHTML='<option value="">全部分類（自動分類）</option>'+cats.map(c=>`<option ${c===cur?'selected':''}>${c}</option>`).join('');
+ const weak=weakStats().slice(0,5);
+ document.getElementById('stfmWeak').innerHTML=weak.length?weak.map(w=>
+  `<div class="flex items-center gap-2 text-xs"><span class="w-24 shrink-0">${w.cat}</span><div class="flex-1 bg-slate-200 dark:bg-slate-700 rounded h-2.5"><div class="bg-rose-500 h-2.5 rounded" style="width:${w.acc}%"></div></div><span class="w-20 text-right">${w.acc}%（${w.att}次）</span></div>`).join('')
+  :'<p class="text-xs text-slate-400">尚無作答紀錄，練習後自動統計弱點分類。</p>';
+}
+function buildPanel(){
+ const view=document.getElementById('view-mcq'); if(!view||document.getElementById('stfmUpgradePanel'))return;
+ const div=document.createElement('div'); div.id='stfmUpgradePanel';
+ div.className='bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-indigo-200 dark:border-indigo-900 shadow-sm space-y-3';
+ div.innerHTML=`
+  <div class="flex flex-wrap items-center justify-between gap-2">
+   <h2 class="font-bold text-sm sm:text-base">學習進度總覽</h2>
+   <div class="flex gap-2">
+    <button id="stfmExport" class="text-xs px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600">匯出紀錄</button>
+    <label class="text-xs px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 cursor-pointer">匯入紀錄<input id="stfmImport" type="file" accept=".json" class="hidden"></label>
+   </div>
+  </div>
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+   ${[['今日待複習','stfmDue','text-rose-600'],['累計作答','stfmAtt','text-blue-600'],['整體答對率','stfmAcc','text-indigo-600'],['連續練習','stfmStreak','text-emerald-600'],['錯題佇列','stfmQueue','text-amber-600']].map(([l,id,c])=>`<div class="bg-slate-50 dark:bg-slate-900/50 p-2.5 rounded-xl"><span class="text-slate-400 block text-[11px]">${l}</span><span id="${id}" class="text-base font-bold ${c}">0</span></div>`).join('')}
+  </div>
+  <div class="flex flex-wrap gap-2 items-center">
+   <button id="stfmReviewBtn" class="text-xs sm:text-sm bg-rose-600 text-white px-4 py-1.5 rounded-xl font-semibold">今日複習</button>
+   <button id="stfmWrongBtn" class="text-xs sm:text-sm bg-amber-500 text-white px-4 py-1.5 rounded-xl font-semibold">只練錯題本</button>
+   <select id="stfmCatSelect" class="text-xs sm:text-sm bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-1.5"></select>
+   <button id="stfmCatBtn" class="text-xs sm:text-sm bg-indigo-600 text-white px-4 py-1.5 rounded-xl font-semibold">依分類練習</button>
+  </div>
+  <div><p class="text-xs font-semibold mb-1.5">弱點分類（答對率最低前 5，自動分類）</p><div id="stfmWeak" class="space-y-1.5"></div></div>
+  <p class="text-[11px] text-slate-400">答錯自動進錯題本，依 1／3／7／14 天間隔複習；答對推進、答錯重置。紀錄存於本機瀏覽器，可匯出備份。</p>`;
+ view.insertBefore(div,view.firstChild);
+ document.getElementById('stfmReviewBtn').onclick=()=>startList(dueItems(),'今日複習');
+ document.getElementById('stfmWrongBtn').onclick=()=>startList(wrongItems(),'錯題本');
+ document.getElementById('stfmCatBtn').onclick=()=>{const c=document.getElementById('stfmCatSelect').value;
+   startList(c?mcqData.filter(it=>categoryOf(currentBank,it)===c):[...mcqData],'分類練習');};
+ document.getElementById('stfmExport').onclick=()=>{
+   const blob=new Blob([JSON.stringify(store,null,2)],{type:'application/json'});
+   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='stfm-learning-'+today()+'.json'; a.click();};
+ document.getElementById('stfmImport').onchange=e=>{const f=e.target.files[0]; if(!f)return;
+   f.text().then(t=>{try{const d=JSON.parse(t); if(!d.records)throw 0; store=d; store.days=store.days||{}; save(); renderPanel(); alert('學習紀錄已匯入');}catch(_){alert('匯入失敗：格式不正確');}});};
+}
+// Hooks（不改既有函式本體）
+const _select=selectMcqAnswer;
+selectMcqAnswer=function(qid,choice){ const item=mcqData.find(x=>x.id==qid);
+  if(item&&!mcqIsExam) record(currentBank,item,choice); _select(qid,choice); };
+const _submit=submitExam;
+submitExam=function(){ mcqActiveList.forEach(it=>{const c=mcqUserAnswers[it.id]; if(c)record(currentBank,it,c);}); _submit(); };
+const _start=startNewMcqQuiz;
+startNewMcqQuiz=function(){ sessionRecorded=new Set(); _start(); buildPanel(); renderPanel(); };
+const _switch=switchBank;
+switchBank=function(b){ _switch(b); buildPanel(); renderPanel(); };
+document.addEventListener('DOMContentLoaded',()=>{buildPanel(); renderPanel();});
+})();
+</script>
+
 </body>
 </html>
